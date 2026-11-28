@@ -18,6 +18,7 @@ arguments are opt-in (`MCP_LENIENT_ARGS=1`). The small-model line (tool profiles
   item you work on). Done items: `docs/todo-archive.md`. The user picks tasks on a web page; "start the next tasks"
   runs the shared `todo-page` skill (`~/git/Q-todo-page`).
 - **Docs map:** `docs/README.md`. Tool explanations: `docs/adventure-tooling-reference.md`. Pitfalls with evidence: `docs/pitfalls.md`.
+- **Tileset and model specs:** `docs/reference/` (vendored nwn-tileset-spec and nwn-mdl-spec releases; read-only).
 - **NWScript functions:** `nwscript-docs/<FunctionName>.md` (open by exact name; absence is not authoritative).
 
 ## Rules that always apply
