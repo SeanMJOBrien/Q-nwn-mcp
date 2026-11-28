@@ -166,6 +166,41 @@ ${OFFSET_WOK}`;
   });
 });
 
+describe("parseWokFile node orientation (nwn-tileset-spec SET-TILE-011)", () => {
+  const rotated = (orientation: string) => parseWokFile(OFFSET_WOK.replace("  position 0.0 0.0 1.5\n", `  position 0.0 0.0 1.5\n  orientation ${orientation}\n`));
+  const close = (v: number[], want: number[]) => {
+    for (const [i, c] of v.entries()) expect(c).toBeCloseTo(want[i], 4); // the files write pi/2 as 1.5708
+  };
+
+  it("rotates each vertex about the node origin before adding the position (0 0 -1 -1.5708: +90 degrees about Z)", () => {
+    const wok = rotated("0.0 0.0 -1.0 -1.5708");
+    close(wok.verts[0], [-5, 5, 0]); // (5, 5) turned 90 degrees anticlockwise
+    close(wok.verts[2], [5, 5, 0]); // (5, -5)
+    expect(wok.rotation).toEqual([0, 0, -1, -1.5708]);
+  });
+
+  it("handles 180 degrees (0 0 -1 -3.14159) and -90 degrees (0 0 1 -1.5708)", () => {
+    close(rotated("0.0 0.0 -1.0 -3.14159").verts[0], [-5, -5, 0]);
+    close(rotated("0.0 0.0 1.0 -1.5708").verts[0], [5, -5, 0]);
+  });
+
+  it("treats a zero axis, a zero angle and angle noise as the identity", () => {
+    for (const o of ["0.0 0.0 0.0 0.0", "1.0 0.0 0.0 0.0", "0 0 0 1", "0.0 0.0 0.0 -2.56369e-007"]) {
+      const wok = rotated(o);
+      expect(wok.verts[0]).toEqual([5, 5, 0]);
+      expect(wok.rotation).toBeUndefined();
+    }
+  });
+
+  it("ignores the orientation of a node that does not hold the vertices", () => {
+    const text = `node dummy first
+  orientation 0.0 0.0 1.0 1.5708
+endnode
+${OFFSET_WOK}`;
+    expect(parseWokFile(text).verts[0]).toEqual([5, 5, 0]);
+  });
+});
+
 describe("probeTileLocal", () => {
   const wok: WokData = parseWokFile(OFFSET_WOK);
 

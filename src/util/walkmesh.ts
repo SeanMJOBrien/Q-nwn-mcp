@@ -54,6 +54,11 @@ export interface WokData {
   faces: WokFace[];
   /** The node `position` that was added to `verts` (zeros when the file has none). */
   offset?: [number, number, number];
+  /**
+   * The node `orientation` (axis x y z, angle in radians) applied to `verts` before the offset, when it is not the
+   * identity. About 270 base-game walkmeshes (tic01, tni02, ttr01, tts01, ...) are turned 90/180/60 degrees about Z.
+   */
+  rotation?: [number, number, number, number];
 }
 
 export interface WokFace {
@@ -168,9 +173,12 @@ export function getMaterialName(materialId: number, surfacemat?: TwoDATable): st
 /**
  * Parse an ASCII .wok file into vertices and faces.
  *
- * The vertices in the file are relative to the walkmesh node's `position` line
- * (`node aabb <name>` ... `position x y z`). That offset is added to every vertex so that
- * `verts` are real tile-local coordinates; without it Z is wrong for most tiles.
+ * The vertices in the file are relative to the walkmesh node's `position` and `orientation` lines
+ * (`node aabb <name>` ... `position x y z`, `orientation ax ay az angle`). As the server does (nwn-tileset-spec
+ * SET-TILE-010/011), each vertex is first rotated by the orientation (axis normalised; a zero axis or zero angle is the
+ * identity), then offset by the position, so that `verts` are real tile-local coordinates. Without the offset Z is
+ * wrong for most tiles; without the rotation the ~270 rotated base-game walkmeshes are read turned the wrong way
+ * (TFN objects on them: 64% walkable / 62% at the right height ignoring it, 96% / 92% applying it).
  */
 export function parseWokFile(content: string): WokData {
   const verts: [number, number, number][] = [];
@@ -178,6 +186,9 @@ export function parseWokFile(content: string): WokData {
   const lines = content.split("\n");
   let offset: [number, number, number] = [0, 0, 0];
   let nodePosition: [number, number, number] = [0, 0, 0];
+  let nodeOrientation: [number, number, number, number] = [0, 0, 0, 0];
+  let rotation: [number, number, number, number] | undefined;
+  let matrix: number[][] | null = null;
 
   let i = 0;
   const len = lines.length;
@@ -187,22 +198,33 @@ export function parseWokFile(content: string): WokData {
     const line = lines[i].trim();
     if (/^node\s/i.test(line)) {
       nodePosition = [0, 0, 0];
+      nodeOrientation = [0, 0, 0, 0];
     } else if (/^position\s/i.test(line)) {
       const p = line.split(/\s+/);
       const px = parseFloat(p[1]), py = parseFloat(p[2]), pz = parseFloat(p[3]);
       if ([px, py, pz].every(Number.isFinite)) nodePosition = [px, py, pz];
+    } else if (/^orientation\s/i.test(line)) {
+      const p = line.split(/\s+/).slice(1, 5).map(parseFloat);
+      if (p.length === 4 && p.every(Number.isFinite)) nodeOrientation = p as [number, number, number, number];
     } else if (line.startsWith("verts ")) {
       offset = nodePosition;
+      matrix = rotationMatrix(nodeOrientation);
+      if (matrix) rotation = nodeOrientation;
       const vertCount = parseInt(line.split(/\s+/)[1], 10);
       i++;
       for (let v = 0; v < vertCount && i < len; v++, i++) {
         const parts = lines[i].trim().split(/\s+/);
         if (parts.length >= 3) {
-          verts.push([
-            parseFloat(parts[0]) + offset[0],
-            parseFloat(parts[1]) + offset[1],
-            parseFloat(parts[2]) + offset[2],
-          ]);
+          let x = parseFloat(parts[0]), y = parseFloat(parts[1]), z = parseFloat(parts[2]);
+          if (matrix) {
+            const m = matrix;
+            [x, y, z] = [
+              m[0][0] * x + m[0][1] * y + m[0][2] * z,
+              m[1][0] * x + m[1][1] * y + m[1][2] * z,
+              m[2][0] * x + m[2][1] * y + m[2][2] * z,
+            ];
+          }
+          verts.push([x + offset[0], y + offset[1], z + offset[2]]);
         }
       }
       break;
@@ -218,7 +240,7 @@ export function parseWokFile(content: string): WokData {
       i++;
       for (let f = 0; f < faceCount && i < len; f++, i++) {
         const parts = lines[i].trim().split(/\s+/);
-        // Format: v1 v2 v3 smooth adj1 adj2 adj3 surfaceMaterial
+        // Format: v1 v2 v3 smoothgroup t1 t2 t3 surfaceMaterial (nwn-mdl-spec MDL-ASCII-052; only the material is used)
         if (parts.length >= 8) {
           faces.push({
             v1: parseInt(parts[0], 10),
@@ -233,7 +255,23 @@ export function parseWokFile(content: string): WokData {
     i++;
   }
 
-  return { verts, faces, offset };
+  return rotation ? { verts, faces, offset, rotation } : { verts, faces, offset };
+}
+
+/**
+ * Rotation matrix of a walkmesh node `orientation` (axis, angle in radians), or null for the identity: a zero axis
+ * (SET-TILE-011) or an angle whose half-angle sine is below 1e-6 (the stock files carry noise such as -2.6e-7).
+ */
+function rotationMatrix([ax, ay, az, angle]: [number, number, number, number]): number[][] | null {
+  const len = Math.hypot(ax, ay, az);
+  if (len === 0 || Math.abs(Math.sin(angle / 2)) < 1e-6) return null;
+  const [x, y, z] = [ax / len, ay / len, az / len];
+  const c = Math.cos(angle), s = Math.sin(angle), k = 1 - c;
+  return [
+    [c + x * x * k, x * y * k - z * s, x * z * k + y * s],
+    [y * x * k + z * s, c + y * y * k, y * z * k - x * s],
+    [z * x * k - y * s, z * y * k + x * s, c + z * z * k],
+  ];
 }
 
 // ─── WOK Cache ──────────────────────────────────────────────────────────────

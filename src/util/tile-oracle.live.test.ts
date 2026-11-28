@@ -18,6 +18,7 @@
  *   - The ARE Tile_Height lift per level is the tileset's `Transition` (5 for most outdoor sets, 4 tcn01, 2 tno01),
  *     NOT a constant 5 m: benzor (tcn01) 94% of objects on raised tiles match with Transition, 3.5% with 5.
  *   - Walkmesh vertices are relative to the walkmesh node `position` (57% of woks have a non-zero Z offset).
+ *   - ...and turned by the node `orientation` first (~270 base woks are rotated about Z; nwn-tileset-spec SET-TILE-011).
  */
 
 import fs from "fs/promises";
@@ -360,6 +361,40 @@ describe.skipIf(!haveAreas)("conventions against real, human-built areas (LIVE, 
     expect(objects).toBeGreaterThan(2000);
     expect(pct(walkable, objects)).toBeGreaterThanOrEqual(93);
     expect(pct(within, walkable)).toBeGreaterThanOrEqual(95);
+  }, 600_000);
+
+  it("objects on tiles whose walkmesh node is rotated stand on walkable ground at the probed height (node orientation applied)", async () => {
+    // Before the orientation was applied these scored 64% walkable / 62% within 0.35 m (3,118 TFN objects).
+    let objects = 0;
+    let walkable = 0;
+    let within = 0;
+    for (const area of areas) {
+      const info = game.tilesets.get(area.tileset);
+      if (!info) continue;
+      const grid = readAreaTileGrid(area.are);
+      const models = info.tiles.map((t) => t.model.toLowerCase());
+      const rotatedTile = grid.tiles.map((t) => Boolean(game.woks.get(models[t.id] ?? "")?.rotation));
+      if (!rotatedTile.some(Boolean)) continue;
+      const step = tileHeightStep(info);
+      const git = await readJson(path.join(TFN_SRC as string, "git", `${area.name}.git.json`)).catch(() => null);
+      if (!git) continue;
+      for (const [list, xk, yk, zk] of [["Creature List", "XPosition", "YPosition", "ZPosition"], ["WaypointList", "XPosition", "YPosition", "ZPosition"], ["Placeable List", "X", "Y", "Z"]] as const) {
+        for (const inst of getFieldList(git, list)) {
+          const x = getFieldNum(inst, xk);
+          const y = getFieldNum(inst, yk);
+          if (!rotatedTile[Math.floor(y / 10) * grid.width + Math.floor(x / 10)]) continue;
+          const probe = probeAreaPosition(grid, models, (m) => game.woks.get(m.toLowerCase()), x, y, game.surfacemat, step);
+          objects++;
+          if (!probe.walkable || probe.z === undefined) continue;
+          walkable++;
+          within += Number(Math.abs(getFieldNum(inst, zk) - probe.z) <= 0.35);
+        }
+      }
+    }
+    report("objects on rotated-node tiles", { objects, walkablePct: pct(walkable, objects), withinPct: pct(within, walkable) });
+    expect(objects).toBeGreaterThan(1000);
+    expect(pct(walkable, objects)).toBeGreaterThanOrEqual(90);
+    expect(pct(within, walkable)).toBeGreaterThanOrEqual(90);
   }, 600_000);
 
   it("on raised tiles of tcn01 (Transition 4) and tno01 (Transition 2) objects fit the tileset's step, not a flat 5 m", async () => {
