@@ -214,7 +214,7 @@ area); the result's `starterArea` says which. `delete_area` and this tool share
 **Height.** Ground Z at a point = the walkmesh triangle's height there + the walkmesh node offset + `Tile_Height x Transition` (5 m for most
 outdoor tilesets, 4 tcn01, 2 tno01). `probe_ground` reports it; in a script, `GetGroundHeight(location)` (`GetTileHeight` is only the level).
 
-**Reachability is not a height comparison.** The engine walks across walkmesh triangles that share an edge: a ramp or stair is a run of
+**Reachability is not a height comparison.** Inside a tile the engine walks across walkmesh triangles that share an edge: a ramp or stair is a run of
 sloped walkable faces joined edge to edge, a wall-top next to a courtyard shares no edge with it. `Tile_Height`, the `.set` corner heights and
 the `zones` of `visualize_area` (tile-level, height-blind: `computeWalkableZones`) cannot answer it. `src/util/walk-graph.ts` builds the graph:
 walkable faces of every tile placed in the world, joined by shared end points and along tile borders where they overlap at the same height
@@ -232,6 +232,15 @@ loads it per area (cached on the tile list and door positions), finds objects an
   `PATH_UNREACHABLE_OK = 1` (an archer on a wall). Skipped without game data.
 - Not modelled: placeable walkmeshes, closed or locked doors (count as open), creature width, script- or condition-gated transitions (count).
   Confirm a doubtful route in the engine.
+- **Walkable is not routable for an NPC (2026-11-30).** Between tiles the server plans a long move on each tile's path-node layout (chosen by
+  the `.set` `PathNode` letter and `Orientation`), not on the walkmesh, and gives up when the route needs more than Manhattan distance + 22
+  tiles (nwn-tileset-spec SET-NODE-030, SET-ROUTE-021). Each `check_path` hop carries `engineRoute`: `status` ok / no_route / over_budget /
+  unknown, `tileSteps`, `budget`, `straightLineLooksClear`, `gridFallback` (target within 20 m) and `singleMoveOrder` ("should arrive" or
+  "likely fails or stops short"); the verdict says so when a hop likely fails. `check_area_connectivity` (`engineRoutes`, default true) runs
+  the same check between every two transitions and the entry point in each reachable area and lists tiles whose `.set` `Orientation` would
+  crash the server. Fix a failing NPC walk with waypoints in between, or by repainting tiles on the way. Players clicking a few metres at a
+  time are not affected. Code: `src/util/tile-route.ts`, `src/util/area-engine-routes.ts`; layouts `src/data/pathnodes.json` (CC0, from the
+  spec). In The Frozen North, 81 of 504 areas have walkable pairs with no tile route and 109 have pairs over budget.
 - First run on Salt Gate: a hold wing behind a plain wall tile (no doorway), a spike trap on a raised wall block, a rat, a bat, a weapon rack
   and a trap inside wall voids, and a map pin that `place_waypoint` put on a tower roof (z 19).
 

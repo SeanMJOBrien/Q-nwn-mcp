@@ -12,6 +12,7 @@ import { getFieldList, getFieldNum, getFieldStr } from "../types/gff.js";
 import type { ModuleIndex } from "../types/module.js";
 import { getVarTableEntries } from "./git-helpers.js";
 import { getTilesetInfo } from "./tileset.js";
+import { buildTileRoute, type TileRouteGraph } from "./tile-route.js";
 import { addBridges, buildWalkGraph, type LocatedPoint, locatePoint, type WalkGraph } from "./walk-graph.js";
 import {
   ensureWokCacheDir,
@@ -39,10 +40,32 @@ export const SNAP_RADIUS: Record<string, number> = {
 export const DOOR_BRIDGE_RADIUS = 2.5;
 
 const graphCache = new Map<string, { sig: string; graph: WalkGraph }>();
+const routeCache = new WeakMap<WalkGraph, TileRouteGraph>();
 
 /** Drop cached graphs (load_module). */
 export function clearWalkGraphCache(): void {
   graphCache.clear();
+}
+
+/**
+ * The engine's tile-route graph of an area (util/tile-route.ts), built on its walk graph; cached with it. Null when the
+ * area is not in the module or has no walkmesh data.
+ */
+export async function loadAreaTileRoute(
+  areaResref: string,
+  index: ModuleIndex,
+  resmanOpts: ResmanOptions,
+): Promise<{ graph: WalkGraph; route: TileRouteGraph } | null> {
+  const graph = await loadAreaWalkGraph(areaResref, index, resmanOpts);
+  if (!graph || graph.faceCount === 0) return null;
+  let route = routeCache.get(graph);
+  if (!route) {
+    const are = index.parsedGff.get(`${areaResref.toLowerCase()}.are`) as GffObj;
+    const tileset = await getTilesetInfo(getFieldStr(are, "Tileset"), resmanOpts, index);
+    route = buildTileRoute(readAreaTileGrid(are), tileset.tiles, graph);
+    routeCache.set(graph, route);
+  }
+  return { graph, route };
 }
 
 /** Build (or reuse) the walk graph of an area. Null when the area is not in the module. */

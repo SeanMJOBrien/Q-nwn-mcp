@@ -9,9 +9,12 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { buildResmanOptions, requireIndex } from "../module-loader.js";
+import type { ModuleIndex } from "../types/module.js";
+import type { ResmanOptions } from "../nim-tools.js";
 import {
   computeModuleReachability,
   findObjectsByTag,
+  loadAreaTileRoute,
   loadAreaWalkGraph,
   locateObject,
   type PlacedObject,
@@ -28,6 +31,7 @@ import {
   type PathResult,
   type WalkGraph,
 } from "../util/walk-graph.js";
+import { checkTileRoute, routeLikelyFails, type TileRouteVerdict } from "../util/tile-route.js";
 
 const NOT_MODELLED =
   "Not modelled: placeables that block ground with their own walkmesh, closed or locked doors, creature width. Confirm a doubtful route in the engine.";
@@ -86,6 +90,50 @@ function pointOut(e: Endpoint, hit: LocatedPoint, g: WalkGraph) {
   };
 }
 
+/** The engine's tile-route verdict for one hop (util/tile-route.ts), shaped for output; null without data. */
+async function engineRoute(
+  index: ModuleIndex,
+  resmanOpts: ResmanOptions,
+  area: string,
+  from: { x: number; y: number; z: number },
+  to: { x: number; y: number; z: number },
+): Promise<TileRouteVerdict | null> {
+  const loaded = await loadAreaTileRoute(area, index, resmanOpts).catch(() => null);
+  if (!loaded) return null;
+  return checkTileRoute(loaded.route, loaded.graph, from, to);
+}
+
+function engineRouteOut(v: TileRouteVerdict | null) {
+  if (!v) return undefined;
+  const likelyFails = routeLikelyFails(v);
+  return {
+    status: v.status,
+    ...(v.steps !== undefined ? { tileSteps: v.steps } : {}),
+    budget: v.budget,
+    ...(v.directLine !== undefined ? { straightLineLooksClear: v.directLine } : {}),
+    ...(v.gridFallback ? { gridFallback: "target within 20 m: the grid path may still reach it" } : {}),
+    ...(v.reason ? { reason: v.reason } : {}),
+    singleMoveOrder: likelyFails ? "likely fails or stops short" : v.status === "unknown" ? "unknown" : "should arrive",
+  };
+}
+
+const ENGINE_ROUTE_NOTE =
+  "engineRoute: the server plans long moves on the tiles' path-node layouts, not on the walkmesh (nwn-tileset-spec SET-NODE-030, SET-ROUTE-021). " +
+  "A walkable route can still fail for one ActionMoveTo* across it; a player clicking a few metres at a time is not affected.";
+
+async function tileProblemsOut(index: ModuleIndex, resmanOpts: ResmanOptions, areas: string[]) {
+  const out: Array<Record<string, unknown>> = [];
+  for (const area of new Set(areas)) {
+    const loaded = await loadAreaTileRoute(area, index, resmanOpts).catch(() => null);
+    if (!loaded) continue;
+    const crash = loaded.route.problems.filter((p) => p.reason === "invalid_orientation");
+    const noLayout = loaded.route.problems.filter((p) => p.reason === "letter_without_layout");
+    if (crash.length) out.push({ area, invalidOrientation: crash.slice(0, 10).map((p) => ({ x: p.x, y: p.y, tileId: p.tileId, detail: p.detail })) });
+    if (noLayout.length) out.push({ area, walkableTilesWithoutLayout: noLayout.length, example: noLayout[0].detail });
+  }
+  return out.length ? { tileProblems: out } : {};
+}
+
 function hopSummary(area: string, p: PathResult, via?: Transition) {
   return {
     area,
@@ -105,8 +153,10 @@ export function registerPathTools(server: McpServer): void {
       "and visualize_area zones cannot tell). Give each end as a tag (fromTag/toTag: any placed object) or as area + x, y. " +
       "Across areas it follows doors, triggers and portals. Returns reachable, the route (metres, height range, climb, " +
       "doors taken) and, when not reachable, each end's ground region (height, size, extent), where the two regions come " +
-      "closest and the height gap there, and the nearest reachable spot to the target. Use it before placing a " +
-      "transition, NPC or quest object, and whenever a spot is raised (walls, towers, cliffs, bridges).",
+      "closest and the height gap there, and the nearest reachable spot to the target. Each hop also has engineRoute: " +
+      "whether the server's tile route (path-node layouts, at most Manhattan + 22 tiles) finds it, so whether an NPC sent " +
+      "there in one ActionMoveTo* order should arrive. Use it before placing a transition, NPC or quest object, before " +
+      "scripting an NPC walk, and whenever a spot is raised (walls, towers, cliffs, bridges).",
     {
       fromTag: z.string().optional().describe("Start at this placed object (any kind)"),
       fromArea: z.string().optional().describe("Start area resref (with fromX/fromY, or to pick among objects sharing fromTag)"),
@@ -157,17 +207,22 @@ export function registerPathTools(server: McpServer): void {
       // Same area, same region: one path.
       if (from.area === to.area && a.component === b.component) {
         const p = findPath(gFrom, { x: from.x, y: from.y, z: a.z, face: a.face }, { x: to.x, y: to.y, z: b.z, face: b.face }) as PathResult;
+        const er = await engineRoute(index, resmanOpts, from.area, { x: from.x, y: from.y, z: a.z }, { x: to.x, y: to.y, z: b.z });
+        const fails = er !== null && routeLikelyFails(er);
         return {
           content: [{
             type: "text" as const,
             text: JSON.stringify({
               reachable: true,
-              verdict: `Walkable: ${p.length} m, ground ${p.zMin === p.zMax ? `at ${p.zMin}` : `from ${p.zMin} to ${p.zMax}`} (climb ${p.climb} m, descent ${p.descent} m).`,
+              verdict:
+                `Walkable: ${p.length} m, ground ${p.zMin === p.zMax ? `at ${p.zMin}` : `from ${p.zMin} to ${p.zMax}`} (climb ${p.climb} m, descent ${p.descent} m).` +
+                (fails ? ` But an NPC told to move there in one order will likely fail or stop short: ${er?.reason}. Give it waypoints in between.` : ""),
               from: pointOut(from, a, gFrom),
               to: pointOut(to, b, gTo),
-              route: [hopSummary(from.area, p)],
+              route: [{ ...hopSummary(from.area, p), ...(er ? { engineRoute: engineRouteOut(er) } : {}) }],
               ...(showPath ? { path: p.points } : {}),
-              note: NOT_MODELLED,
+              ...(await tileProblemsOut(index, resmanOpts, [from.area])),
+              note: `${NOT_MODELLED} ${ENGINE_ROUTE_NOTE}`,
               ...extra,
             }, null, 2),
           }],
@@ -189,6 +244,7 @@ export function registerPathTools(server: McpServer): void {
         const paths: Array<{ area: string; points: PathResult["points"] }> = [];
         let cur: { area: string; x: number; y: number; z: number; face: number } = { area: from.area, x: from.x, y: from.y, z: a.z, face: a.face };
         let total = 0;
+        const failingHops: string[] = [];
         for (let i = 0; i <= chain.length; i++) {
           const g = reach.graphs.get(cur.area) as WalkGraph;
           let end: { x: number; y: number; z: number; face: number };
@@ -201,7 +257,9 @@ export function registerPathTools(server: McpServer): void {
           const p = findPath(g, cur, end);
           if (!p) break;
           total += p.length;
-          route.push(hopSummary(cur.area, p, chain[i]));
+          const er = await engineRoute(index, resmanOpts, cur.area, cur, end);
+          if (er && routeLikelyFails(er)) failingHops.push(cur.area);
+          route.push({ ...hopSummary(cur.area, p, chain[i]), ...(er ? { engineRoute: engineRouteOut(er) } : {}) });
           if (showPath) paths.push({ area: cur.area, points: p.points });
           if (i < chain.length) {
             const tgtObj = chain[i].target;
@@ -215,12 +273,17 @@ export function registerPathTools(server: McpServer): void {
             type: "text" as const,
             text: JSON.stringify({
               reachable: true,
-              verdict: `Walkable through ${chain.length} transition${chain.length === 1 ? "" : "s"}: ${r1(total)} m on foot.`,
+              verdict:
+                `Walkable through ${chain.length} transition${chain.length === 1 ? "" : "s"}: ${r1(total)} m on foot.` +
+                (failingHops.length
+                  ? ` But an NPC walking it in one move order per area will likely fail or stop short in ${[...new Set(failingHops)].join(", ")} (see engineRoute). Give it waypoints in between.`
+                  : ""),
               from: pointOut(from, a, gFrom),
               to: pointOut(to, b, gTo),
               route,
               ...(showPath ? { path: paths } : {}),
-              note: `${NOT_MODELLED} A transition counts even when a script or dialog condition gates it.`,
+              ...(await tileProblemsOut(index, resmanOpts, route.map((h) => String(h.area)))),
+              note: `${NOT_MODELLED} A transition counts even when a script or dialog condition gates it. ${ENGINE_ROUTE_NOTE}`,
               ...extra,
             }, null, 2),
           }],

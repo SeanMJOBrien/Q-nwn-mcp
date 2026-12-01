@@ -12,6 +12,7 @@ import { bandDifficulty, clusterHostiles } from "../util/encounter-difficulty.js
 import { numParam, optNumParam, toF, toI } from "../util/params.js";
 import { loadAreaWalkGrid } from "../util/walkgrid.js";
 import { analyzeWalkmesh } from "../util/walkmesh-analysis.js";
+import { checkAreaEngineRoutes } from "../util/area-engine-routes.js";
 import { collectQuestVarAwards } from "../util/quest-vars.js";
 import { isBaseGameResource, isBaseGameScript, loadScriptSources } from "../util/verify/common.js";
 import { buildAreaTransitions, buildTagToAreaMap } from "./tileset-tools.js";
@@ -917,12 +918,16 @@ export function registerAnalysisTools(server: McpServer): void {
 
   server.tool(
     "check_area_connectivity",
-    "Check if all areas are reachable from the module start area via door/trigger transitions. Returns reachable/unreachable areas and the transition graph.",
+    "Check if all areas are reachable from the module start area via door/trigger transitions. Returns reachable/unreachable areas and the transition graph. " +
+      "With game data it also checks, inside each reachable area, that the server's tile route joins every two transitions (and the entry point) " +
+      "that the walkmesh joins: engineRoutes lists pairs an NPC sent across in one ActionMoveTo* order would likely fail or stop short on " +
+      "(path-node layouts give no route, or it needs more than Manhattan + 22 tiles), and tiles whose .set Orientation crashes the server.",
     {
       startArea: z.string().optional().describe("Start area resref (defaults to module entry area from IFO)"),
+      engineRoutes: z.boolean().optional().describe("Check the server's tile route between transitions in each area (default true; needs game data)"),
     },
     { readOnlyHint: true, idempotentHint: true },
-    async ({ startArea }) => {
+    async ({ startArea, engineRoutes }) => {
       const index = requireIndex();
 
       // Determine start area
@@ -939,6 +944,40 @@ export function registerAnalysisTools(server: McpServer): void {
 
       const { graph, reachable, unreachable, byDesign } = computeConnectivity(index, start);
 
+      const routeOut: Record<string, unknown> = {};
+      if (engineRoutes !== false) {
+        const resmanOpts = await buildResmanOptions(index);
+        const findings: Array<Record<string, unknown>> = [];
+        let checked = 0;
+        let pairs = 0;
+        for (const area of reachable) {
+          if (area === DM_AREA_RESREF) continue;
+          const r = await checkAreaEngineRoutes(index, resmanOpts, area).catch(() => null);
+          if (!r) continue;
+          checked++;
+          pairs += r.pairsChecked;
+          if (r.likelyFail.length || r.invalidOrientationTiles.length || r.walkableTilesWithoutLayout) {
+            findings.push({
+              area,
+              ...(r.likelyFail.length ? { likelyFail: r.likelyFail.slice(0, 10), likelyFailCount: r.likelyFail.length } : {}),
+              ...(r.invalidOrientationTiles.length ? { invalidOrientationTiles: r.invalidOrientationTiles.slice(0, 10), crash: "the server crashes when it paths on these tiles (.set Orientation not 0/90/180/270)" } : {}),
+              ...(r.walkableTilesWithoutLayout ? { walkableTilesWithoutLayout: r.walkableTilesWithoutLayout } : {}),
+            });
+          }
+        }
+        routeOut.engineRoutes =
+          checked === 0
+            ? { skipped: "no walkmesh data (set NWN_FOLDER_DATA and NIM_FOLDER_NWTOOLS)" }
+            : {
+                areasChecked: checked,
+                pairsChecked: pairs,
+                findings,
+                note:
+                  "Pairs the walkmesh joins but the server's tile route (path-node layouts, nwn-tileset-spec SET-NODE-030, SET-ROUTE-021) likely does not. " +
+                  "Players clicking a few metres at a time are not affected; NPC walks between them need waypoints in between. check_path shows one route in detail.",
+              };
+      }
+
       return {
         content: [
           {
@@ -951,6 +990,7 @@ export function registerAnalysisTools(server: McpServer): void {
                 graph,
                 ...(byDesign.length ? { disconnectedOnPurpose: byDesign, note: "The DM area has no transitions by design; it is not a fault." } : {}),
                 fullyConnected: unreachable.length === 0,
+                ...routeOut,
               },
               null,
               2,

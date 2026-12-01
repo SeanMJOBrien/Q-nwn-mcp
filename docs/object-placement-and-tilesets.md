@@ -22,9 +22,12 @@ Skills that use these facts: `nwn-object-placement`, `nwn-tileset-conventions`, 
 * `Tile_Orientation` **n** turns the tile **n × 90° counter-clockwise** seen from above (+Y north).
   A corner moves TR → TL → BL → BR → TR; an edge moves right → top → left → bottom.
 * The `.set` fields (`TopLeft…`, `Top…`, `…Height`) are already in **orientation-0 terms**. Do **not** pre-rotate them.
-  The `.set` `Orientation=` field is the angle the *model* was authored at; it is only a preference hint for the solver
-  ("natural orientation"), never a transform to apply to the corner/crosser fields. (An older `CLAUDE.md` paragraph that
-  said the parser un-rotates by `Orientation` was wrong and has been corrected.)
+  The `.set` `Orientation=` field is never a transform to apply to the corner/crosser fields or to the walkmesh; for those
+  it is only a preference hint for the solver ("natural orientation"). (An older `CLAUDE.md` paragraph that said the parser
+  un-rotates by `Orientation` was wrong and has been corrected.) **It does turn the tile's path-node layout**, which the
+  server's tile route uses (nwn-tileset-spec SET-FILE-011; `util/tile-route.ts`), and any value other than 0/90/180/270
+  (or −90/−180/−270/360/−360) makes the server crash when it paths on the tile (SET-FILE-010). A custom tileset must
+  write one of those values.
 * To map a world point into a rotated tile's local frame, rotate the **point** the opposite way: for n = 1, `(x, y) → (y, −x)`
   (`rotateForOrientation` in `walkmesh.ts`).
 
@@ -70,12 +73,19 @@ z = meshZ(point)  +  Tile_Height × Transition(tileset)
 
 * The walkmesh of a tile is **`<Model>.wok`**, where `Model=` is the tile's model in the `.set` — **not** the `.set`'s
   `WalkMesh=` field (which names something else, e.g. `msb01`).
-* Vertices are **tile-local and relative to the walkmesh node's `position`**. **54 %** of the 12,182 base-game walkmeshes have a
+* Vertices are **tile-local, turned by the walkmesh node's `orientation`, then offset by its `position`** (nwn-tileset-spec
+  SET-TILE-010/011). **274** stock walkmeshes have a non-identity orientation (90°, 180° and two at 60°; most in tni02, tic01,
+  ttr01, tts01). Ignoring it put a third of the objects on those tiles off the ground (walkable 63.8 % → 95.6 % with it,
+  live oracle "objects on tiles whose walkmesh node is rotated"). A zero axis or a zero angle is the identity.
+* Vertices are **relative to the walkmesh node's `position`**. **54 %** of the 12,182 base-game walkmeshes have a
   non-zero Z offset (57 % of those TFN uses; −10.9 m … +27.1 m; interiors by −1.5 m, caves by −1.6 … −2.2 m). The parser must add it
   back (`parseWokFile`); ignoring it made every ground height wrong. With the offset applied, **99.98 %** of the 533,504 vertices lie
   inside the 10 m footprint (`|x|, |y| ≤ 5.05`).
 * Faces carry a surface material id → `surfacemat.2da` (`Walk` column) decides walkability. Where several faces cover a point
   (a bridge over a pit) the **walkable face with the highest Z** wins; if none is walkable the highest blocking face is reported.
+  This is **our choice, not verified**: the engine's point lookup (SET-TILE-041) takes the first walkable triangle in file
+  order, and which face sets a placed object's z is not known. It rarely matters: only 37 stock walkmeshes have walkable
+  ground stacked 1 m or more apart, and only 21 of 38,533 TFN objects stand where walkable faces overlap (2026-11-30).
 * **A few tiles have no walkmesh**: exactly one model each in tcm02 (`tcm02_b92_02`) and trs02 (`trs02_m00_00`), out of 1,850 and 1,305
   models. `nwn_resman_extract a.wok missing.wok b.wok` **crashes and extracts nothing — not even `a.wok`.** One all-in-one call over a
   whole tileset (or any area that uses such a tile) therefore silently yields no walkmeshes at all: before the fix, every object in a
@@ -135,6 +145,11 @@ Library map: `util/walkmesh.ts` (pure probing: `probeTileLocal`, `probeAreaPosit
 
 ## 8. Open points
 
+* **Walkable is not routable for NPCs.** Between tiles the server plans on path-node layouts, not on the walkmesh, and gives up
+  on routes longer than Manhattan + 22 tiles (nwn-tileset-spec SET-NODE-030, SET-ROUTE-021). `check_path` (`engineRoute`)
+  and `check_area_connectivity` (`engineRoutes`) report it; the layout generator does not yet avoid it. Details:
+  `docs/tileset-and-mdl-spec-analysis.md` §3.
+
 * **Painting tiles with heights.** `paint_tiles`, `paint_group` and the solver only place **flat** tiles (`Tile_Height = 0`, no
   height-transition tiles). The height rules above are enough to extend them (neighbours must agree on
   `Tile_Height + rotatedCornerHeight`), but nothing builds hills yet. Any new elevation code **must** read `Transition`, and re-verify
@@ -151,12 +166,13 @@ Library map: `util/walkmesh.ts` (pure probing: `probeTileLocal`, `probeAreaPosit
 NIM_FOLDER_NWTOOLS=<…/neverwinter> NWN_FOLDER_DATA=<NWN install> NWN_FOLDER_USER=<NWN user dir> \
   npx vitest run src/util/tile-oracle.live.test.ts
 # Part B: also real, human-built areas (any nasher `src` folder with are/*.are.json and git/*.git.json)
-TFN_SRC=<…/the-frozen-north/src> ORACLE_VERBOSE=1 … npx vitest run src/util/tile-oracle.live.test.ts
+TFN_SRC=<…/Q-the-frozen-north/src> ORACLE_VERBOSE=1 … npx vitest run src/util/tile-oracle.live.test.ts
 ```
 
 Without the environment variables the file **skips** with an explicit note. `ORACLE_VERBOSE=1` prints the measured numbers behind each
 assertion. Mutation checks done on a scratch copy of the tree: flipping the rotation direction fails 3 live tests, a flat 5 m height
-step fails 5, ignoring the walkmesh node offset fails 4. The same facts are covered offline by `walkmesh.test.ts`, `walkgrid.test.ts`,
+step fails 5, ignoring the walkmesh node offset fails 4. Ignoring the node orientation fails the rotated-node test (63.8 %
+walkable against its 90 % floor). The same facts are covered offline by `walkmesh.test.ts`, `walkgrid.test.ts`,
 `facing.test.ts`, `tileset.test.ts`, `batch-extract.test.ts`, `walkmesh-extract.test.ts` and
 `tools/placement-conventions.integration.test.ts` (which pins the tool-level behaviour of §7; 18 of its 21 tests fail against the pre-change code).
 

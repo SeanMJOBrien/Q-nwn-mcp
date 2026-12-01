@@ -1,11 +1,15 @@
 /**
  * Walkmesh connectivity graph of an area: which walkable ground a creature can walk between.
  *
- * The engine's pathfinder walks across walkmesh triangles that share an edge; there is no "step height". A ramp or
- * stair is a run of sloped walkable triangles joined edge to edge, and a castle wall-top at 9 m next to a courtyard at
- * 5 m is simply a set of triangles with no shared edge to the courtyard. So reachability is a graph question, not a
- * height comparison: Tile_Height, the .set corner heights and the tile-level `computeWalkableZones` cannot answer it
- * (the last only asks whether neighbouring tiles both have walkable ground; it never compares heights).
+ * Inside a tile the engine's search walks across walkmesh triangles that share an edge; there is no "step height". A
+ * ramp or stair is a run of sloped walkable triangles joined edge to edge, and a castle wall-top at 9 m next to a
+ * courtyard at 5 m is simply a set of triangles with no shared edge to the courtyard. So reachability is a graph
+ * question, not a height comparison: Tile_Height, the .set corner heights and the tile-level `computeWalkableZones`
+ * cannot answer it (the last only asks whether neighbouring tiles both have walkable ground; it never compares heights).
+ *
+ * Between tiles the engine does not follow this graph: a long move is planned on per-tile path-node layouts with a
+ * length budget (nwn-tileset-spec SET-NODE-030, SET-ROUTE-021; util/tile-route.ts). This graph is therefore a necessary
+ * condition for getting somewhere, not a sufficient one: ground it joins can still be out of reach of one move order.
  *
  * Nodes are the walkable faces of every tile's .wok placed in the world (tile rotation, node offset, Tile_Height x the
  * tileset's Transition). Edges:
@@ -355,7 +359,8 @@ export interface LocatedPoint {
 /**
  * Find the walkable face under (x, y), or the nearest one within `snapRadius`. With `zHint` (an object's stored Z) the
  * face closest in height wins, so a point on a wall-top is not mistaken for the ground beneath it; without it the
- * highest face wins (as the engine does for a bridge over a pit).
+ * highest face wins. That is our choice for a bridge over a pit, not a verified engine rule: the engine's point lookup
+ * takes the first walkable triangle in file order (nwn-tileset-spec SET-TILE-041). Stacked walkable ground is rare.
  */
 export function locatePoint(
   g: WalkGraph,

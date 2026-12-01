@@ -4,7 +4,7 @@ Written 2026-11-27, against [nwn-tileset-spec v1.0.0](reference/nwn-tileset-spec
 [nwn-mdl-spec v1.0.0](reference/nwn-mdl-spec/README.md) (engine build 89.8193.37-17). Rule IDs (`SET-TILE-011`,
 `MDL-ASCII-010`) point into those folders. Data:
 - the 27 stock tilesets in `~/git/Q-tfn-content-studio/.studio/gamedata`: 11,044 tiles, 10,608 `.wok`;
-- the 504 human-built areas of The Frozen North (`~/git/the-frozen-north/src`).
+- the 504 human-built areas of The Frozen North (`~/git/Q-the-frozen-north/src`).
 
 Scripts: [scripts/spec-checks/](../scripts/spec-checks/README.md).
 
@@ -24,12 +24,13 @@ Scripts: [scripts/spec-checks/](../scripts/spec-checks/README.md).
    oracle's 97 % / 99 % headline hid it, because these tiles are about 2.5 % of all walkmeshes. The live oracle now has a
    test for these tiles: 95.6 % walkable, 95.0 % of those within 0.35 m. Its general sample rose to 99.15 % / 99.85 %.
 2. **Model gap: the engine plans routes on path-node layouts, not on walkmesh connectivity.** Our walk graph is a
-   necessary condition for reaching a point, not a sufficient one. In TFN, 81 of 504 areas contain node pairs that the
+   necessary condition for reaching a point, not a sufficient one. Since 2026-11-30 `check_path` and
+   `check_area_connectivity` report the tile route as well (`src/util/tile-route.ts`). In TFN, 81 of 504 areas contain node pairs that the
    walkmesh joins but no tile route does. In 109 areas, some pairs need a route longer than the engine's budget
    (Manhattan distance + 22 tiles).
 3. **Confirmed:** our rotation convention, node offset, `Tile_Height × Transition`, the "walkmesh = `<Model>.wok`" rule
    and the 32 × 32 limit. On two of these points the spec only infers what our oracle has measured.
-4. **Docs to correct:** the `.set` `Orientation=` field is not only a solver hint. It rotates the tile's path-node layout,
+4. **Docs corrected (2026-11-30):** the `.set` `Orientation=` field is not only a solver hint. It rotates the tile's path-node layout,
    and any value other than 0/90/180/270 crashes the server.
 5. **MDL:** we don't compile or decompile models. Our one MDL reader is the ASCII walkmesh parser. Apart from (1), its gaps
    against the ASCII grammar don't occur in stock data.
@@ -144,10 +145,11 @@ measurement. Either way, stock tiles often rely on the engine's fallbacks (neare
   this move.
 - **Overlapping walkable faces.** The engine takes the first walkable triangle in file order (SET-TILE-041). We take the
   highest. They differ only where walkable faces overlap (bridges). The spec doesn't say which face sets a placed object's
-  z.
+  z, and toolset data can't settle it: only 37 stock walkmeshes have walkable ground stacked 1 m or more apart, and only
+  21 of 38,533 TFN objects stand where walkable faces overlap (2026-11-30). Our rule is now labelled as a choice.
 - **Placeable and door walkmeshes** block line tests (`NoNonWalkPolys`), but the spec leaves them out, as we do.
 
-## 4. Docs to correct
+## 4. Docs to correct (done 2026-11-30)
 
 - `object-placement-and-tilesets.md` §2 says the `.set` `Orientation=` is "only a preference hint for the solver, never a
   transform". Correct for the corner and crosser fields and the walkmesh. But it **rotates the path-node layout**
@@ -182,11 +184,15 @@ before we ever compile walkmeshes or placeables with it.
 ## 6. Recommendations
 
 1. ~~Fix the node orientation in `parseWokFile`~~: done (§2).
-2. **Give `check_path` and `check_area_connectivity` a second verdict from the tile route.** Ship `pathnodes.json` (CC0)
-   in `src/data/`, build (tile, region) states from each tile's `PathNode` and `Orientation`, and report "walkmesh-connected,
-   but the engine's tile route has no route / needs more than m + 22 tiles" as a warning. `route_vs_walk.ts` is the
-   prototype. Most useful for NPC moves across large areas (patrols, escorts, quest NPCs walking to a waypoint).
-3. **Correct the docs** in §4.
+2. ~~Give `check_path` and `check_area_connectivity` a second verdict from the tile route~~: done 2026-11-30.
+   `src/data/pathnodes.json` (CC0), `src/util/tile-route.ts` (states, SET-NODE-011 regions, shortest route against m + 22,
+   a rough straight-line test), `src/util/area-engine-routes.ts`. `check_path` hops carry `engineRoute`;
+   `check_area_connectivity` lists `engineRoutes` between transitions and tiles with an invalid `.set` `Orientation`. On
+   the four worst TFN areas it reproduces `route_vs_walk.ts` exactly (74.7 %, 54.5 %, 47.7 %, 29.5 %); the live oracle
+   pins it. Matters for NPCs sent far in one move order (messengers, quest NPCs walking to a waypoint); following NPCs and
+   players clicking a few metres at a time are not affected. Not yet used by the layout generator.
+3. ~~Correct the docs~~ in §4: done 2026-11-30, with the memory `domain/spatial`, `adventure-tooling-reference.md` §17
+   and the skills that call these tools.
 4. **Harden `parseWokFile`** against the MDL-ASCII rules in §5 (low priority).
 5. **Send upstream:** our measured evidence for `Tile_Height × Transition` and "walkmesh = `<Model>.wok`" (both inferred
    in the spec's unknown.md), and 504 areas with rotated tiles, which their route corpus lacks.

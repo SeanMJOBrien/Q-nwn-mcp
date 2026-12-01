@@ -94,7 +94,7 @@ After fixing all actionable errors, re-run `validate_module` to confirm the fix.
 
 For each area documented in `## Areas`, check that all transitions are working.
 
-**Step 1:** Call `check_area_connectivity` to verify all areas are reachable from the start area. If any are unreachable, check `get_area_triggers` on each area to find missing or misconfigured transition triggers.
+**Step 1:** Call `check_area_connectivity` to verify all areas are reachable from the start area. If any are unreachable, check `get_area_triggers` on each area to find missing or misconfigured transition triggers. Then read `engineRoutes.findings`: `invalidOrientationTiles` would crash the server (custom tileset `.set` with a bad `Orientation`; repaint those tiles) and must be fixed; `likelyFail` pairs only matter where a scripted NPC walks between those two transitions in one move order (a messenger, an NPC sent to a far waypoint; following NPCs make short moves and are not affected): give that walk waypoints in between or check it with `check_path`.
 
 **Step 2:** Cross-check against the transitions table in `## Areas`. Every documented transition should have triggers in both directions. Example: if area A links to area B, area B must have a return trigger linking back to area A.
 

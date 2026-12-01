@@ -154,7 +154,7 @@ export function registerCreatureCatalogTools(server: McpServer): void {
       "Needs a loaded module (for the racial, class and base-item 2DAs). Writes the per-creature summaries to the git-ignored adventures/_catalog/ folder, and with writeGeneral also the general reference (ranges and medians per category, no names from the source): src/data/creature-catalog.json and docs/creature-catalog.md. " +
       "A developer tool; players of the MCP use list_creature_samples.",
     {
-      source: z.string().describe("Folder holding the creature blueprints (e.g. ~/git/the-frozen-north/src/utc)"),
+      source: z.string().describe("Folder holding the creature blueprints (e.g. ~/git/Q-the-frozen-north/src/utc)"),
       itemsFolder: z
         .string()
         .optional()

@@ -252,9 +252,9 @@ export function registerTreasureCatalogTools(server: McpServer): void {
       "Needs a loaded module (for the base-item and item-property 2DAs). Writes the per-item summaries and a copy of every blueprint to the git-ignored adventures/_catalog/, and with writeGeneral also the general reference (ranges and medians per category, no names from the source): src/data/treasure-catalog.json and docs/treasure-catalog.md. " +
       "A developer tool; builders use list_treasure_samples and import_treasure_item.",
     {
-      source: z.string().describe("Folder holding the item blueprints (e.g. ~/git/the-frozen-north/src/uti)"),
+      source: z.string().describe("Folder holding the item blueprints (e.g. ~/git/Q-the-frozen-north/src/uti)"),
       writeGeneral: z.boolean().optional().describe("Also write src/data/treasure-catalog.json and docs/treasure-catalog.md (default false)"),
-      twodaFolder: z.string().optional().describe("The world's own 2DA folder (its override or development folder), whose baseitems.2da and itempropdef.2da name custom base items and properties (e.g. ~/git/the-frozen-north/override)"),
+      twodaFolder: z.string().optional().describe("The world's own 2DA folder (its override or development folder), whose baseitems.2da and itempropdef.2da name custom base items and properties (e.g. ~/git/Q-the-frozen-north/override)"),
     },
     { destructiveHint: true },
     async ({ source, writeGeneral, twodaFolder }) => {

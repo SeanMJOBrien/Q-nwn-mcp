@@ -19,6 +19,9 @@
  *     NOT a constant 5 m: benzor (tcn01) 94% of objects on raised tiles match with Transition, 3.5% with 5.
  *   - Walkmesh vertices are relative to the walkmesh node `position` (57% of woks have a non-zero Z offset).
  *   - ...and turned by the node `orientation` first (~270 base woks are rotated about Z; nwn-tileset-spec SET-TILE-011).
+ *   - The engine's tile route (path-node layouts, util/tile-route.ts) joins most, not all, walkmesh-connected ground:
+ *     4.6% of all walk-connected layout-node pairs in TFN have no tile route, in 81 areas (0.7% in this test's sample of
+ *     40 nodes per area, which under-weights the large areas; nwn-tileset-spec SET-NODE-030/031).
  */
 
 import fs from "fs/promises";
@@ -42,6 +45,8 @@ import {
 import type { TilesetInfo } from "./tileset.js";
 import { extractSalvaging } from "./batch-extract.js";
 import { parseWokFile, probeAreaPosition, probeTileLocal, readAreaTileGrid, tileHeightStep } from "./walkmesh.js";
+import { buildWalkGraph, locatePoint } from "./walk-graph.js";
+import { buildTileRoute, checkTileRoute } from "./tile-route.js";
 import type { WokData } from "./walkmesh.js";
 
 const NWN_FOLDER_DATA = process.env.NWN_FOLDER_DATA;
@@ -433,6 +438,46 @@ describe.skipIf(!haveAreas)("conventions against real, human-built areas (LIVE, 
     expect(onRaised.total).toBeGreaterThan(100);
     expect(pct(onRaised.right, onRaised.total)).toBeGreaterThanOrEqual(85);
     expect(pct(onRaised.flat5, onRaised.total)).toBeLessThanOrEqual(15);
+  }, 600_000);
+
+  it("the engine's tile route joins most walkmesh-connected ground but not all (path-node layouts, SET-NODE-030)", async () => {
+    // Layout nodes on walkable ground are proxies for long moves. A wrong layout rotation or exit match would split far
+    // more pairs than the ~5% the layouts really leave out (docs/tileset-and-mdl-spec-analysis.md section 3).
+    let walkPairs = 0;
+    let split = 0;
+    let areasWithSplit = 0;
+    for (const { are, tileset } of areas) {
+      const info = game.tilesets.get(tileset);
+      if (!info) continue;
+      const grid = readAreaTileGrid(are);
+      const g = buildWalkGraph(grid, info.tiles.map((t) => t.model), (m) => game.woks.get(m.toLowerCase()) ?? null, game.surfacemat, tileHeightStep(info));
+      if (g.faceCount === 0) continue;
+      const tr = buildTileRoute(grid, info.tiles, g);
+      const pts: Array<{ x: number; y: number; z: number; comp: number }> = [];
+      for (let st = 0; st < tr.stateTile.length; st++) {
+        if (tr.stateFace[st] < 0) continue;
+        const hit = locatePoint(g, tr.stateX[st], tr.stateY[st], { snapRadius: 0.01 });
+        if (hit) pts.push({ x: tr.stateX[st], y: tr.stateY[st], z: hit.z, comp: hit.component });
+      }
+      const step = Math.max(1, Math.floor(pts.length / 40));
+      const sample = pts.filter((_, i) => i % step === 0);
+      let areaSplit = 0;
+      for (let i = 0; i < sample.length; i++) {
+        for (let j = i + 1; j < sample.length; j++) {
+          if (sample[i].comp !== sample[j].comp) continue;
+          walkPairs++;
+          if (checkTileRoute(tr, g, sample[i], sample[j]).status === "no_route") areaSplit++;
+        }
+      }
+      split += areaSplit;
+      areasWithSplit += Number(areaSplit > 0);
+      await new Promise((r) => setImmediate(r)); // keep the worker responsive on a long synchronous loop
+    }
+    report("tile route vs walk graph", { walkPairs, split, splitPct: pct(split, walkPairs), areasWithSplit });
+    expect(walkPairs).toBeGreaterThan(50_000);
+    expect(pct(split, walkPairs)).toBeGreaterThan(0.5);
+    expect(pct(split, walkPairs)).toBeLessThan(10);
+    expect(areasWithSplit).toBeGreaterThan(20);
   }, 600_000);
 
   it("rotated tile groups placed by hand match rotateGroupTileIndex: layout turned n x 90 degrees counter-clockwise, every tile at orientation n", () => {
