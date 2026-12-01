@@ -123,10 +123,10 @@ SET-TILE-041):
 | | tiles |
 |---|---|
 | Checked (valid letter and orientation, has walkable faces) | 10,228 |
-| Fully consistent (every node on walkable ground, one node per component, exits joined to their owner, no border ground without a node) | 5,437 (53 %) |
-| A node on no walkable triangle | 4,172; 36 % of all nodes, mostly within 1.5 m of ground (props in the middle of the tile) |
+| Fully consistent (every node on walkable ground, one node per component, exits joined to their owner, no border ground without a node) | 5,440 (53 %) |
+| A node on no walkable triangle | 4,169; 36 % of all nodes, mostly within 1.5 m of ground (props in the middle of the tile) |
 | Two nodes in one walkable component (SET-NODE-012: region depends on triangle order; crashed the server on generated tiles) | 237 |
-| An exit on ground not joined to its owning node | 440 |
+| An exit on ground not joined to its owning node | 434 |
 | Letter with no layout: `T` 401, `P` 41, and one `Iq` | 443. 390 have no walkable faces; 51 do, and what the engine does with those is unknown. TFN places these tiles 15,165 times in 416 areas, nearly all solid wall tiles. |
 | Layout with more than 6 regions (`r`, `s`; the visited table holds 6, unknown.md) | 0 |
 

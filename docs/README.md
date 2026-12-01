@@ -51,6 +51,7 @@
 | What do real hand-built modules contain (actors, areas, balance, dialogs, encounters, items, placeables, scripts, stores)? | [tfn-corpus-survey/](tfn-corpus-survey/) — start with `PROGRESS.md` |
 | How does the engine read a tileset `.set`, its walkmeshes and path nodes, and route creatures across tiles? How is an `.mdl` model laid out (ASCII/binary, nodes, controllers)? | [reference/](reference/README.md) — vendored nwn-tileset-spec and nwn-mdl-spec v1.0.0 |
 | Where does our walkmesh, rotation and reachability code agree or disagree with the tileset and MDL specs (node-orientation bug, path-node tile route)? | [tileset-and-mdl-spec-analysis.md](tileset-and-mdl-spec-analysis.md) — scripts in `scripts/spec-checks/` |
+| What do we send the nwn-tileset-spec author (stock-data and TFN evidence for their unknowns)? | [upstream/nwn-tileset-spec-feedback.md](upstream/nwn-tileset-spec-feedback.md) |
 | How do the tileset water tiles look and behave? | [tileset-proving-grounds/](tileset-proving-grounds/) |
 
 Conventions: findings documents state their evidence (corpus size, measured percentages) so they can be re-checked; the spatial

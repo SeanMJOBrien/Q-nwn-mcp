@@ -1,7 +1,7 @@
 """Check stock tiles against nwn-tileset-spec path-node rules (SET-FILE-010/012, SET-NODE-011/012/031).
 
 Usage: python3 -I pathnode_survey.py <gamedata dir> <pathnodes.json> [out.json]
-Walkmesh loading follows SET-TILE-010..021 (offset +5, snap, exact weld, surfacemat Walk).
+Walkmesh loading follows SET-TILE-010..021 (node orientation, offset +5, snap, exact weld, surfacemat Walk).
 """
 import json
 import math
@@ -40,26 +40,45 @@ def snap(c):
     return float(i >> 9) if (i & 0x1FF) == 0 else c
 
 
+def rotation_matrix(o):
+    # SET-TILE-011: axis-angle applied before the offset; a zero axis or zero angle is the identity.
+    ax, ay, az, ang = o
+    n = math.sqrt(ax * ax + ay * ay + az * az)
+    if n == 0 or abs(math.sin(ang / 2)) < 1e-6:
+        return None
+    ax, ay, az = ax / n, ay / n, az / n
+    c, s, k = math.cos(ang), math.sin(ang), 1 - math.cos(ang)
+    return [[c + ax * ax * k, ax * ay * k - az * s, ax * az * k + ay * s],
+            [ay * ax * k + az * s, c + ay * ay * k, ay * az * k - ax * s],
+            [az * ax * k - ay * s, az * ay * k + ax * s, c + az * az * k]]
+
+
 def load_wok(path):
     lines = open(path, encoding="latin-1").read().splitlines()
     pos = [0.0, 0.0, 0.0]
     verts, faces, i = [], [], 0
     rotated = False
+    rot = None
     while i < len(lines):
         t = lines[i].split()
         if not t:
             i += 1
             continue
         k = t[0].lower()
-        if k == "position" and len(t) >= 4:
+        if k == "node":
+            pos, rot = [0.0, 0.0, 0.0], None
+        elif k == "position" and len(t) >= 4:
             pos = [float(x) for x in t[1:4]]
-        elif k == "orientation" and len(t) >= 5 and abs(float(t[4])) > 1e-6:
-            rotated = True
+        elif k == "orientation" and len(t) >= 5:
+            rot = rotation_matrix([float(x) for x in t[1:5]])
         elif k == "verts":
             n = int(t[1])
             for v in lines[i + 1:i + 1 + n]:
-                a = v.split()
-                verts.append(tuple(snap(float(a[j]) + pos[j] + (5.0 if j < 2 else 0.0)) for j in range(3)))
+                a = [float(x) for x in v.split()[:3]]
+                if rot:
+                    rotated = True
+                    a = [sum(rot[r][c] * a[c] for c in range(3)) for r in range(3)]
+                verts.append(tuple(snap(a[j] + pos[j] + (5.0 if j < 2 else 0.0)) for j in range(3)))
             i += n
         elif k == "faces":
             n = int(t[1])
